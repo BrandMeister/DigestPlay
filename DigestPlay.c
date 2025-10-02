@@ -5,7 +5,19 @@
 #include <unistd.h>
 #include <getopt.h>
 #include <sys/time.h>
+#ifdef __linux__
 #include <sys/timerfd.h>
+#include <endian.h>
+#elif __APPLE__
+#include <dispatch/dispatch.h>
+#include <mach/mach_time.h>
+#include <libkern/OSByteOrder.h>
+// macOS compatibility macros for endian conversion
+#define htole32(x) OSSwapHostToLittleInt32(x)
+#define htole16(x) OSSwapHostToLittleInt16(x)
+#define le32toh(x) OSSwapLittleToHostInt32(x)
+#define le16toh(x) OSSwapLittleToHostInt16(x)
+#endif
 
 #include "Version.h"
 #include "RewindClient.h"
@@ -217,6 +229,7 @@ int main(int argc, char* argv[])
 
   // Initialize timer handle
 
+#ifdef __linux__
   int handle;
   struct itimerspec interval;
 
@@ -228,6 +241,12 @@ int main(int argc, char* argv[])
 
   handle = timerfd_create(CLOCK_MONOTONIC, 0);
   timerfd_settime(handle, 0, &interval, NULL);
+#elif __APPLE__
+  // macOS timer implementation using nanosleep
+  struct timespec timer_interval;
+  timer_interval.tv_sec = 0;
+  timer_interval.tv_nsec = TDMA_FRAME_DURATION * 1000000;
+#endif
 
   // Transmit voice header
 
@@ -247,8 +266,17 @@ int main(int argc, char* argv[])
   uint8_t* limit = buffer + 3 * size;
 
   // Wait for timer event (60 milliseconds)
+#ifdef __linux__
   while (read(handle, &mark, sizeof(uint64_t)) > 0)
+#elif __APPLE__
+  while (1)
+#endif
   {
+#ifdef __APPLE__
+    // Sleep for the timer interval on macOS
+    nanosleep(&timer_interval, NULL);
+#endif
+    
     pointer = buffer;
     while ((pointer < limit) &&
            (read(STDIN_FILENO, pointer, size) == size))
@@ -299,7 +327,9 @@ int main(int argc, char* argv[])
 
   // Clean up
 
+#ifdef __linux__
   close(handle);
+#endif
   TransmitRewindClose(context);
   ReleaseRewindContext(context);
 
