@@ -66,9 +66,18 @@ static int CompareAddresses(struct sockaddr* value1, struct sockaddr_in6* value2
       (IN6_IS_ADDR_V4MAPPED(&value2->sin6_addr)))
   {
     value = (struct sockaddr_in*)value1;
+#ifdef __linux__
     return
       (value->sin_addr.s_addr - value2->sin6_addr.__in6_u.__u6_addr32[3]) |
       (value->sin_port        - value2->sin6_port);
+#else
+    // For macOS and other systems, access the IPv6 address bytes directly
+    uint32_t ipv4_from_v6;
+    memcpy(&ipv4_from_v6, &value2->sin6_addr.s6_addr[12], 4);
+    return
+      (value->sin_addr.s_addr - ipv4_from_v6) |
+      (value->sin_port        - value2->sin6_port);
+#endif
   }
 
   if ((value1->sa_family == AF_INET6) &&
@@ -265,7 +274,7 @@ int ConnectRewindClient(struct RewindContext* context, const char* location, con
         if (attempt < ATTEMPT_COUNT)
         {
           length -= sizeof(struct RewindData);
-          length += sprintf(buffer->data + length, "%s", password);
+          length += sprintf((char*)buffer->data + length, "%s", password);
           SHA256(buffer->data, length, digest);
           TransmitRewindData(context, REWIND_TYPE_AUTHENTICATION, REWIND_FLAG_NONE, digest, SHA256_DIGEST_LENGTH);
           attempt ++;
